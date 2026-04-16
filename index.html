@@ -1,0 +1,565 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
+    <title>3D Viewer - GLB модель</title>
+    <style>
+        body {
+            margin: 0;
+            overflow: hidden;
+            font-family: 'Segoe UI', 'Roboto', 'Inter', sans-serif;
+        }
+        
+        /* Информационная панель */
+        #info {
+            position: absolute;
+            top: 20px;
+            left: 20px;
+            z-index: 20;
+            background: rgba(0,0,0,0.75);
+            backdrop-filter: blur(12px);
+            color: white;
+            padding: 12px 24px;
+            border-radius: 40px;
+            pointer-events: none;
+            font-size: 14px;
+            font-weight: 500;
+            letter-spacing: 0.5px;
+            border-left: 4px solid #ff6b35;
+            box-shadow: 0 4px 20px rgba(0,0,0,0.3);
+            font-family: monospace;
+        }
+        
+        /* Панель управления загрузкой */
+        #upload-panel {
+            position: absolute;
+            bottom: 30px;
+            left: 50%;
+            transform: translateX(-50%);
+            z-index: 20;
+            background: rgba(20,20,30,0.9);
+            backdrop-filter: blur(12px);
+            padding: 12px 24px;
+            border-radius: 50px;
+            display: flex;
+            gap: 15px;
+            align-items: center;
+            font-family: 'Segoe UI', sans-serif;
+            border: 1px solid rgba(255,255,255,0.2);
+            box-shadow: 0 4px 20px rgba(0,0,0,0.4);
+            pointer-events: auto;
+        }
+        
+        .file-label {
+            background: #ff6b35;
+            color: white;
+            padding: 8px 20px;
+            border-radius: 40px;
+            cursor: pointer;
+            font-size: 14px;
+            font-weight: 600;
+            transition: all 0.2s ease;
+            border: none;
+            letter-spacing: 0.5px;
+            box-shadow: 0 2px 8px rgba(0,0,0,0.2);
+        }
+        
+        .file-label:hover {
+            background: #ff8c5a;
+            transform: scale(1.02);
+        }
+        
+        #file-input {
+            display: none;
+        }
+        
+        #model-status {
+            color: #ddd;
+            font-size: 13px;
+            background: rgba(0,0,0,0.6);
+            padding: 6px 14px;
+            border-radius: 30px;
+            font-family: monospace;
+        }
+        
+        .instruction {
+            position: absolute;
+            bottom: 20px;
+            right: 20px;
+            background: rgba(0,0,0,0.6);
+            backdrop-filter: blur(5px);
+            color: #ccc;
+            padding: 6px 14px;
+            border-radius: 20px;
+            font-size: 11px;
+            font-family: monospace;
+            pointer-events: none;
+            z-index: 20;
+            letter-spacing: 0.5px;
+        }
+        
+        .controls-badge {
+            position: absolute;
+            top: 20px;
+            right: 20px;
+            background: rgba(0,0,0,0.6);
+            backdrop-filter: blur(5px);
+            padding: 8px 14px;
+            border-radius: 30px;
+            font-size: 11px;
+            color: #ffd966;
+            font-family: monospace;
+            pointer-events: none;
+            z-index: 20;
+            text-align: right;
+        }
+        
+        @media (max-width: 700px) {
+            #upload-panel { padding: 8px 16px; gap: 8px; }
+            .file-label { padding: 6px 14px; font-size: 12px; }
+            #model-status { font-size: 10px; }
+            #info { font-size: 10px; top: 12px; left: 12px; }
+        }
+        
+        /* Стиль для кнопки сброса камеры (дополнительно) */
+        .reset-btn {
+            position: absolute;
+            bottom: 100px;
+            right: 20px;
+            background: rgba(0,0,0,0.7);
+            backdrop-filter: blur(8px);
+            border: 1px solid rgba(255,255,255,0.3);
+            color: white;
+            padding: 8px 12px;
+            border-radius: 30px;
+            font-size: 12px;
+            cursor: pointer;
+            z-index: 20;
+            font-family: monospace;
+            transition: 0.2s;
+            pointer-events: auto;
+        }
+        
+        .reset-btn:hover {
+            background: #ff6b35;
+            border-color: #ff6b35;
+        }
+    </style>
+</head>
+<body>
+    <div id="info">
+        🧊 3D Просмотрщик GLB | Перетащите или выберите файл
+    </div>
+    <div class="controls-badge">
+        🖱️ Мышь: вращать | ПКМ: панорама | Скролл: зум
+    </div>
+    <div id="upload-panel">
+        <label class="file-label" for="file-input">
+            📁 Загрузить .GLB модель
+        </label>
+        <input type="file" id="file-input" accept=".glb,.GLB">
+        <div id="model-status">⚡ Ожидание загрузки...</div>
+    </div>
+    <button class="reset-btn" id="reset-camera">⟳ Сброс камеры</button>
+    <div class="instruction">
+        💡 Поддерживаются текстуры, анимации, скелетные модели
+    </div>
+
+    <!-- Импорт Three.js и расширений -->
+    <script type="importmap">
+        {
+            "imports": {
+                "three": "https://unpkg.com/three@0.128.0/build/three.module.js",
+                "three/addons/": "https://unpkg.com/three@0.128.0/examples/jsm/"
+            }
+        }
+    </script>
+
+    <script type="module">
+        import * as THREE from 'three';
+        import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+        import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+        
+        // --- Инициализация сцены, камеры, рендерера ---
+        const scene = new THREE.Scene();
+        scene.background = new THREE.Color(0x0a0a2a); // глубокий космический фон
+        scene.fog = new THREE.FogExp2(0x0a0a2a, 0.012); // легкая дымка для глубины
+        
+        // Камера (универсальная позиция для просмотра моделей)
+        const camera = new THREE.PerspectiveCamera(45, window.innerWidth / window.innerHeight, 0.1, 1000);
+        camera.position.set(3, 2, 5);
+        camera.lookAt(0, 0, 0);
+        
+        const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: false });
+        renderer.setSize(window.innerWidth, window.innerHeight);
+        renderer.shadowMap.enabled = true;      // включить тени для реализма
+        renderer.shadowMap.type = THREE.PCFSoftShadowMap; // мягкие тени
+        renderer.setPixelRatio(window.devicePixelRatio);
+        document.body.appendChild(renderer.domElement);
+        
+        // --- Орбит контрол с настройками для удобного просмотра ---
+        const controls = new OrbitControls(camera, renderer.domElement);
+        controls.enableDamping = true;          // инерция
+        controls.dampingFactor = 0.06;
+        controls.rotateSpeed = 1.2;
+        controls.zoomSpeed = 1.2;
+        controls.panSpeed = 0.8;
+        controls.screenSpacePanning = true;     // панорамирование без наклона
+        controls.enableZoom = true;
+        controls.enablePan = true;
+        controls.target.set(0, 0.5, 0);
+        
+        // --- Освещение (динамичное и насыщенное, чтобы модель выглядела эффектно) ---
+        
+        // 1. Ambient - мягкий рассеянный свет
+        const ambientLight = new THREE.AmbientLight(0x404060, 0.65);
+        scene.add(ambientLight);
+        
+        // 2. Основной направленный свет (как солнце) с тенями
+        const mainLight = new THREE.DirectionalLight(0xfff5e0, 1.3);
+        mainLight.position.set(4, 8, 3);
+        mainLight.castShadow = true;
+        mainLight.receiveShadow = false;
+        mainLight.shadow.mapSize.width = 1024;
+        mainLight.shadow.mapSize.height = 1024;
+        mainLight.shadow.camera.near = 0.5;
+        mainLight.shadow.camera.far = 12;
+        mainLight.shadow.camera.left = -5;
+        mainLight.shadow.camera.right = 5;
+        mainLight.shadow.camera.top = 5;
+        mainLight.shadow.camera.bottom = -5;
+        scene.add(mainLight);
+        
+        // 3. Заполняющий теплый свет сзади-снизу
+        const backLight = new THREE.PointLight(0xffaa66, 0.55);
+        backLight.position.set(-2, 1, -3);
+        scene.add(backLight);
+        
+        // 4. Холодный контровой свет сверху-сбоку для подсветки краев
+        const fillLight = new THREE.PointLight(0x88aaff, 0.5);
+        fillLight.position.set(2, 3, 2.5);
+        scene.add(fillLight);
+        
+        // 5. Динамический цветной акцент (будет вращаться в анимации)
+        const colorLight = new THREE.PointLight(0xff44aa, 0.5);
+        colorLight.position.set(1.5, 1.2, 2);
+        scene.add(colorLight);
+        
+        // 6. Нижний свет для объема
+        const rimLight = new THREE.PointLight(0x44ccff, 0.4);
+        rimLight.position.set(0, -1.2, 1);
+        scene.add(rimLight);
+        
+        // --- Вспомогательная сетка и референсная плоскость (полупрозрачная, помогает оценить масштаб) ---
+        const gridHelper = new THREE.GridHelper(10, 20, 0x88aaff, 0x335588);
+        gridHelper.position.y = -0.8;
+        gridHelper.material.transparent = true;
+        gridHelper.material.opacity = 0.35;
+        scene.add(gridHelper);
+        
+        // Простая референсная ось (необязательно, но помогает ориентироваться)
+        const axesHelper = new THREE.AxesHelper(2.5);
+        axesHelper.material.transparent = true;
+        axesHelper.material.opacity = 0.18;
+        scene.add(axesHelper);
+        
+        // Добавим декоративную "землю" - полупрозрачный круг, чтобы тени смотрелись лучше
+        const groundPlane = new THREE.Mesh(
+            new THREE.CircleGeometry(4.5, 16),
+            new THREE.MeshStandardMaterial({ color: 0x1a1a3a, roughness: 0.7, metalness: 0.1, transparent: true, opacity: 0.25, side: THREE.DoubleSide })
+        );
+        groundPlane.rotation.x = -Math.PI / 2;
+        groundPlane.position.y = -0.78;
+        groundPlane.receiveShadow = true;
+        scene.add(groundPlane);
+        
+        // --- Переменные для текущей модели и анимации ---
+        let currentModel = null;
+        let mixer = null;        // для анимаций (если есть)
+        let clock = new THREE.Clock();
+        
+        // --- Функция загрузки GLB модели ---
+        function loadModel(file) {
+            const url = URL.createObjectURL(file);
+            const loader = new GLTFLoader();
+            const statusDiv = document.getElementById('model-status');
+            statusDiv.innerHTML = '⏳ Загрузка модели...';
+            statusDiv.style.color = '#ffaa66';
+            
+            // Удаляем старую модель из сцены, если есть
+            if (currentModel) {
+                scene.remove(currentModel);
+                // Очищаем анимации
+                if (mixer) {
+                    mixer.stopAllAction();
+                    mixer = null;
+                }
+                // Опционально: освободить ресурсы
+                if (currentModel.traverse) {
+                    currentModel.traverse((child) => {
+                        if (child.isMesh) {
+                            child.geometry.dispose();
+                            if (child.material) {
+                                if (Array.isArray(child.material)) child.material.forEach(m => m.dispose());
+                                else child.material.dispose();
+                            }
+                        }
+                    });
+                }
+                currentModel = null;
+            }
+            
+            loader.load(url, 
+                (gltf) => {
+                    currentModel = gltf.scene;
+                    // Настройка теней для всех мешей модели
+                    currentModel.traverse((child) => {
+                        if (child.isMesh) {
+                            child.castShadow = true;
+                            child.receiveShadow = true;
+                            // Материалы можно слегка улучшить, но оставляем оригинальные
+                            if (child.material) {
+                                // Небольшая настройка для лучшего отображения
+                                if (Array.isArray(child.material)) {
+                                    child.material.forEach(mat => {
+                                        mat.roughness = mat.roughness ?? 0.5;
+                                        mat.metalness = mat.metalness ?? 0.3;
+                                    });
+                                } else {
+                                    child.material.roughness = child.material.roughness ?? 0.5;
+                                    child.material.metalness = child.material.metalness ?? 0.3;
+                                }
+                            }
+                        }
+                    });
+                    
+                    // Автоматическое центрирование модели (опционально: вычисление bounding box)
+                    const box = new THREE.Box3().setFromObject(currentModel);
+                    const center = box.getCenter(new THREE.Vector3());
+                    const size = box.getSize(new THREE.Vector3());
+                    
+                    // Сдвигаем модель так, чтобы её "низ" был на уровне y = -0.7 (чуть выше сетки)
+                    // Но сохраняем позицию по X и Z, центрируем по горизонтали
+                    const minY = box.min.y;
+                    const offsetY = -0.7 - minY; // поднимаем, чтобы основание стояло на плоскости
+                    currentModel.position.set(-center.x, offsetY, -center.z);
+                    
+                    // Масштабирование, если модель слишком большая/маленькая (опционально)
+                    // Диагональ ограничим ~2.5 единицам, но для большинства моделей оставляем как есть
+                    const maxDim = Math.max(size.x, size.y, size.z);
+                    if (maxDim > 3.5) {
+                        const scale = 2.8 / maxDim;
+                        currentModel.scale.set(scale, scale, scale);
+                        // Пересчитать позицию после масштабирования? Немного скорректируем позицию y
+                        // Сделаем повторное выравнивание после масштаба
+                        setTimeout(() => {
+                            const newBox = new THREE.Box3().setFromObject(currentModel);
+                            const newMinY = newBox.min.y;
+                            const newOffsetY = -0.7 - newMinY;
+                            currentModel.position.y += newOffsetY;
+                        }, 10);
+                    }
+                    
+                    scene.add(currentModel);
+                    
+                    // --- Работа с анимациями ---
+                    if (gltf.animations && gltf.animations.length > 0) {
+                        mixer = new THREE.AnimationMixer(currentModel);
+                        gltf.animations.forEach((clip) => {
+                            const action = mixer.clipAction(clip);
+                            action.play();
+                        });
+                        statusDiv.innerHTML = `✅ Модель загружена | Анимация (${gltf.animations.length})`;
+                        statusDiv.style.color = '#aaffaa';
+                    } else {
+                        statusDiv.innerHTML = `✅ Модель успешно загружена | Размер: ${(file.size / 1024 / 1024).toFixed(2)} MB`;
+                        statusDiv.style.color = '#aaffaa';
+                    }
+                    
+                    // Сброс камеры для лучшего обзора после загрузки (небольшая задержка для стабильности)
+                    setTimeout(() => {
+                        resetCameraView();
+                    }, 100);
+                    
+                    URL.revokeObjectURL(url);
+                },
+                (xhr) => {
+                    // Прогресс загрузки (опционально)
+                    const percent = Math.floor((xhr.loaded / xhr.total) * 100);
+                    statusDiv.innerHTML = `📦 Загрузка: ${percent}%`;
+                },
+                (error) => {
+                    console.error('Ошибка загрузки GLB:', error);
+                    statusDiv.innerHTML = '❌ Ошибка загрузки. Проверьте файл .glb';
+                    statusDiv.style.color = '#ff8888';
+                    URL.revokeObjectURL(url);
+                }
+            );
+        }
+        
+        // --- Функция сброса камеры (удобный обзор) ---
+        function resetCameraView() {
+            // Устанавливаем камеру так, чтобы видеть модель в хорошем ракурсе
+            camera.position.set(3.5, 2.2, 5);
+            controls.target.set(0, 0.5, 0);
+            controls.update();
+        }
+        
+        // --- Обработка выбора файла через кнопку ---
+        const fileInput = document.getElementById('file-input');
+        fileInput.addEventListener('change', (event) => {
+            const file = event.target.files[0];
+            if (file && (file.name.endsWith('.glb') || file.name.endsWith('.GLB'))) {
+                loadModel(file);
+            } else {
+                document.getElementById('model-status').innerHTML = '⚠️ Пожалуйста, выберите файл .glb';
+                document.getElementById('model-status').style.color = '#ffaa66';
+            }
+        });
+        
+        // --- Drag and Drop поддержка (удобно перетаскивать файл в окно) ---
+        const dropZone = document.body;
+        dropZone.addEventListener('dragover', (e) => {
+            e.preventDefault();
+            e.stopPropagation();
+            dropZone.style.opacity = '0.9';
+        });
+        dropZone.addEventListener('dragleave', (e) => {
+            e.preventDefault();
+            e.stopPropagation();
+            dropZone.style.opacity = '1';
+        });
+        dropZone.addEventListener('drop', (e) => {
+            e.preventDefault();
+            e.stopPropagation();
+            dropZone.style.opacity = '1';
+            const files = e.dataTransfer.files;
+            if (files.length > 0) {
+                const file = files[0];
+                if (file.name.endsWith('.glb') || file.name.endsWith('.GLB')) {
+                    loadModel(file);
+                } else {
+                    document.getElementById('model-status').innerHTML = '❌ Перетащите файл .glb (неподдерживаемый формат)';
+                    document.getElementById('model-status').style.color = '#ff8888';
+                    setTimeout(() => {
+                        if(document.getElementById('model-status').innerHTML.includes('Перетащите'))
+                            document.getElementById('model-status').innerHTML = '⚡ Ожидание загрузки...';
+                    }, 2500);
+                }
+            }
+        });
+        
+        // Сброс камеры по кнопке
+        document.getElementById('reset-camera').addEventListener('click', () => {
+            resetCameraView();
+        });
+        
+        // --- Добавим звездный фон (частицы) для атмосферы, не перегружая сцену ---
+        const starGeometry = new THREE.BufferGeometry();
+        const starCount = 1200;
+        const starPositions = new Float32Array(starCount * 3);
+        for (let i = 0; i < starCount; i++) {
+            starPositions[i*3] = (Math.random() - 0.5) * 200;
+            starPositions[i*3+1] = (Math.random() - 0.5) * 100;
+            starPositions[i*3+2] = (Math.random() - 0.5) * 80 - 40;
+        }
+        starGeometry.setAttribute('position', new THREE.BufferAttribute(starPositions, 3));
+        const starMaterial = new THREE.PointsMaterial({ color: 0xffffff, size: 0.08, transparent: true, opacity: 0.7 });
+        const stars = new THREE.Points(starGeometry, starMaterial);
+        scene.add(stars);
+        
+        // Небольшой вращающийся тор вокруг сцены? добавим абстрактный элемент декора (опционально)
+        const ambientRingGeo = new THREE.TorusGeometry(2.2, 0.03, 64, 300);
+        const ambientRingMat = new THREE.MeshStandardMaterial({ color: 0x66ccff, emissive: 0x2266aa, emissiveIntensity: 0.25 });
+        const decorRing = new THREE.Mesh(ambientRingGeo, ambientRingMat);
+        decorRing.rotation.x = Math.PI / 2;
+        decorRing.position.y = -0.4;
+        scene.add(decorRing);
+        
+        const decorRing2 = new THREE.Mesh(ambientRingGeo, ambientRingMat);
+        decorRing2.rotation.z = Math.PI / 3;
+        decorRing2.rotation.x = Math.PI / 3;
+        decorRing2.position.y = 0.2;
+        decorRing2.scale.set(0.9, 0.9, 0.9);
+        scene.add(decorRing2);
+        
+        // --- Анимация и обновление ---
+        function animate() {
+            const delta = clock.getDelta();
+            // Обновление анимаций модели, если есть
+            if (mixer) {
+                mixer.update(delta);
+            }
+            
+            // Динамическое движение цветного света для эффекта живого освещения
+            const time = Date.now() * 0.002;
+            colorLight.position.x = 1.8 + Math.sin(time) * 0.6;
+            colorLight.position.z = 1.5 + Math.cos(time * 0.7) * 0.8;
+            colorLight.intensity = 0.55 + Math.sin(time * 1.5) * 0.2;
+            
+            // Вращение декоративных колец для динамики
+            decorRing.rotation.z += 0.003;
+            decorRing2.rotation.x += 0.002;
+            decorRing2.rotation.y += 0.001;
+            
+            // Звезды медленно вращаются
+            stars.rotation.y += 0.0005;
+            stars.rotation.x += 0.0003;
+            
+            // Обновление контролов
+            controls.update(); // обновление камеры (если damping включен)
+            
+            // Рендеринг
+            renderer.render(scene, camera);
+            requestAnimationFrame(animate);
+        }
+        
+        animate();
+        
+        // --- Адаптация под размер окна ---
+        window.addEventListener('resize', onWindowResize, false);
+        function onWindowResize() {
+            camera.aspect = window.innerWidth / window.innerHeight;
+            camera.updateProjectionMatrix();
+            renderer.setSize(window.innerWidth, window.innerHeight);
+        }
+        
+        // Небольшое приветствие в консоли
+        console.log('3D GLB Viewer готов. Загрузите модель в формате .glb');
+        
+        // Если нет модели, можно загрузить демо-пример? Не будем грузить удаленную модель без согласия, но добавим красивый текст
+        // Визуальная подсказка: парящие частицы вокруг центра? Это украшает сцену даже без модели
+        const dummyParticles = new THREE.BufferGeometry();
+        const partCount = 400;
+        const partPos = [];
+        for (let i = 0; i < partCount; i++) {
+            partPos.push((Math.random() - 0.5) * 5);
+            partPos.push((Math.random() - 0.5) * 4);
+            partPos.push((Math.random() - 0.5) * 5);
+        }
+        dummyParticles.setAttribute('position', new THREE.BufferAttribute(new Float32Array(partPos), 3));
+        const partMat = new THREE.PointsMaterial({ color: 0x88aaff, size: 0.03, transparent: true, opacity: 0.4 });
+        const ambientParticles = new THREE.Points(dummyParticles, partMat);
+        scene.add(ambientParticles);
+        
+        // Анимация партиклов
+        function animateParticles() {
+            ambientParticles.rotation.y += 0.002;
+            ambientParticles.rotation.x += 0.001;
+            requestAnimationFrame(animateParticles);
+        }
+        animateParticles();
+        
+        // Информация об успешном старте
+        setTimeout(() => {
+            const statusDiv = document.getElementById('model-status');
+            if (statusDiv.innerHTML.includes('Ожидание')) {
+                statusDiv.innerHTML = '✨ Готов к загрузке .GLB | Перетащите файл';
+                statusDiv.style.color = '#bbddff';
+            }
+        }, 1000);
+    </script>
+</body>
+</html>
+```
